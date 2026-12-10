@@ -1,0 +1,74 @@
+name: Build OptiScaler 10 (Simplified Chinese)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref_tag:
+        description: 'dashdogy/OptiScaler tag or branch'
+        required: true
+        default: 'mfgunlocker-v1.7.2'
+
+jobs:
+  build-zh-cn:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout this repo (patch scripts)
+        uses: actions/checkout@v4
+
+      - name: Clone dashdogy/OptiScaler with submodules
+        shell: pwsh
+        run: |
+          git clone --recursive --depth 1 --branch "${{ github.event.inputs.ref_tag }}" https://github.com/dashdogy/OptiScaler.git OptiScaler_src
+
+      - name: Setup Python & fonttools
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download & Subset OFL-1.1 Noto Sans SC Font
+        shell: pwsh
+        run: |
+          pip install fonttools
+          Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/notosanssc/NotoSansSC%5Bwght%5D.ttf" -OutFile "NotoSansSC.ttf"
+          Invoke-WebRequest -Uri "https://github.com/google/fonts/raw/main/ofl/notosanssc/OFL.txt" -OutFile "FONT_LICENSE_OFL.txt"
+          python -c "import urllib.request; print('Subsetting NotoSansSC...')"
+          pyftsubset NotoSansSC.ttf --unicodes="U+0020-007E,U+2000-206F,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF" --layout-features="*" --output-file="NotoSansSC_subset.ttf"
+          Get-Item NotoSansSC_subset.ttf | Select-Object Name, Length
+
+      - name: Apply Simplified Chinese UI & Embedded Font Patch
+        shell: pwsh
+        run: |
+          python patch_zh_cn.py
+          Get-Content patch_report.txt
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release x64
+        shell: pwsh
+        run: |
+          cd OptiScaler_src
+          msbuild OptiScaler.sln /m /p:Configuration=Release /p:Platform=x64 /p:PostBuildEventUseInBuild=false /verbosity:minimal
+
+      - name: Collect Output & SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $dll = Get-ChildItem -Path OptiScaler_src -Recurse -Filter "OptiScaler.dll" | Where-Object { $_.FullName -match 'x64\\Release' } | Select-Object -First 1
+          if (-not $dll) {
+            $dll = Get-ChildItem -Path OptiScaler_src -Recurse -Filter "OptiScaler.dll" | Select-Object -First 1
+          }
+          if (-not $dll) { throw "OptiScaler.dll not found after build!" }
+          Copy-Item $dll.FullName "dist\OptiScaler.dll" -Force
+          Copy-Item "patch_report.txt" "dist\patch_report.txt" -Force
+          Copy-Item "FONT_LICENSE_OFL.txt" "dist\FONT_LICENSE_OFL.txt" -Force
+          $hash = (Get-FileHash "dist\OptiScaler.dll" -Algorithm SHA256).Hash
+          "OptiScaler.dll SHA-256: $hash" | Out-File "dist\SHA256.txt" -Encoding utf8
+          Get-Content "dist\SHA256.txt"
+
+      - name: Upload Chinese OptiScaler.dll Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OptiScaler10_ZH_CN_x64_Release
+          path: dist/
+          retention-days: 30
