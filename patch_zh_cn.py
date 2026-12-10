@@ -8,24 +8,29 @@ def log(msg: str):
     print(msg)
     REPORT.append(msg)
 
-# 1. Enforce /utf-8 in all .vcxproj files
+# 1. Enforce /utf-8 globally via ItemDefinitionGroup (covers ALL ClCompile items,
+#    including self-closing <ClCompile Include="..." /> entries; fixes MSB4232)
 vcxproj_files = list(ROOT.rglob("*.vcxproj"))
 log(f"Found {len(vcxproj_files)} .vcxproj files")
+UTF8_DEF_BLOCK = (
+    "  <ItemDefinitionGroup>\n"
+    "    <ClCompile>\n"
+    "      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>\n"
+    "    </ClCompile>\n"
+    "  </ItemDefinitionGroup>\n"
+)
 for vp in vcxproj_files:
     txt = vp.read_text(encoding="utf-8", errors="replace")
-    if "/utf-8" not in txt:
-        new_txt, n = re.subn(
-            r"(<ClCompile\b[^>]*>)",
-            r"\1\n      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>",
-            txt,
-        )
-        if n > 0:
-            vp.write_text(new_txt, encoding="utf-8")
-            log(f"Added /utf-8 to {vp} ({n} ClCompile blocks)")
-        else:
-            log(f"WARN: No <ClCompile> block found in {vp}")
-    else:
+    # only match attribute-less <ClCompile> definition blocks (ItemDefinitionGroup)
+    if re.search(r"<ClCompile>\s*<AdditionalOptions>[^<]*/utf-8", txt):
         log(f"Already has /utf-8: {vp}")
+        continue
+    if "</Project>" not in txt:
+        log(f"WARN: No </Project> found in {vp}")
+        continue
+    new_txt = txt.replace("</Project>", UTF8_DEF_BLOCK + "</Project>", 1)
+    vp.write_text(new_txt, encoding="utf-8")
+    log(f"Injected global /utf-8 ItemDefinitionGroup into {vp}")
 
 # 2. Simplified Chinese UI translation dictionary (UI display strings only)
 TRANSLATIONS = {
