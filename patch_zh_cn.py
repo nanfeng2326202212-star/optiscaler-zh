@@ -172,8 +172,16 @@ zh_font_snippet = f'''
     static ImWchar _zh_ranges[4096] = {{ 0 }};
     if (_zh_ranges[0] == 0) {{
         ImFontGlyphRangesBuilder _zh_builder;
-        _zh_builder.AddRanges(_zh_io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
-        _zh_builder.AddText(u8"{zh_literal}");
+        static const ImWchar _zh_static_ranges[] = {{
+            0x0020, 0x00FF, // Basic Latin
+            0x2000, 0x206F, // General Punctuation
+            0x3000, 0x30FF, // CJK Symbols and Punctuation / Kana
+            0x4E00, 0x9FFF, // CJK Unified Ideographs
+            0xFF00, 0xFFEF, // Halfwidth and Fullwidth Forms
+            0
+        }};
+        _zh_builder.AddRanges(_zh_static_ranges);
+        _zh_builder.AddText(reinterpret_cast<const char*>(u8"{zh_literal}"));
         ImVector<ImWchar> _zh_vec;
         _zh_builder.BuildRanges(&_zh_vec);
         int _zh_n = (_zh_vec.Size < 4095) ? _zh_vec.Size : 4095;
@@ -198,7 +206,9 @@ for cpp in sorted(menu_dir.glob("*.cpp")):
     m = re.search(r"([^\n]*(?:AddFontDefault|AddFontFromMemoryCompressed\w*|AddFontFromFileTTF)\s*\([^;]*\)\s*;)", txt)
     if m:
         insert_pos = m.end()
-        new_txt = '#include "zh_font_data.h"\n' + txt[:insert_pos] + "\n" + zh_font_snippet + txt[insert_pos:]
+        m_pch = re.search(r'^#include\s+"pch\.h"[^\n]*\n', txt, re.MULTILINE)
+        inc_pos = m_pch.end() if m_pch else 0
+        new_txt = txt[:inc_pos] + '#include "zh_font_data.h"\n' + txt[inc_pos:insert_pos] + "\n" + zh_font_snippet + txt[insert_pos:]
         cpp.write_text(new_txt, encoding="utf-8")
         font_patched = True
         log(f"Injected embedded OFL-1.1 NotoSansSC loader into {cpp.name} after: {m.group(1).strip()}")
@@ -211,7 +221,9 @@ if not font_patched:
         if m:
             insert_pos = m.end()
             inc_rel = '#include "menu/zh_font_data.h"\n' if "menu/" not in str(cpp) else '#include "zh_font_data.h"\n'
-            new_txt = inc_rel + txt[:insert_pos] + "\n" + zh_font_snippet + txt[insert_pos:]
+            m_pch = re.search(r'^#include\s+"pch\.h"[^\n]*\n', txt, re.MULTILINE)
+            inc_pos = m_pch.end() if m_pch else 0
+            new_txt = txt[:inc_pos] + inc_rel + txt[inc_pos:insert_pos] + "\n" + zh_font_snippet + txt[insert_pos:]
             cpp.write_text(new_txt, encoding="utf-8")
             font_patched = True
             log(f"Injected embedded OFL-1.1 NotoSansSC loader into {cpp} after: {m.group(1).strip()}")
